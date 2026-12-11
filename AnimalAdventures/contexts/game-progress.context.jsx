@@ -23,6 +23,8 @@ import React, {
 import { animalList } from '../components/animals/animal.list';
 import { sceneryList } from '../components/scenery/scenery.list';
 import { loadJSON, saveJSON } from '../utils/storage';
+import { STAMP_SCALE } from '../constants/coloring';
+import { isSceneBackground, SCENE_BACKGROUNDS } from '../constants/scenes';
 
 const PROGRESS_KEY = 'game.progress';
 
@@ -204,7 +206,7 @@ const DEFAULT_STARS = {
  * other saved board, so a scene a child spent time arranging survives a
  * restart.
  */
-const DEFAULT_SCENE = { placed: [] };
+const DEFAULT_SCENE = { placed: [], background: SCENE_BACKGROUNDS[0].key };
 
 /**
  * Free-form coloring pages, one per animal a child has drawn on. Permanent
@@ -514,7 +516,13 @@ export function GameProgressProvider({ children }) {
           setStreak(stored.streak);
         }
         if (stored.scene && Array.isArray(stored.scene.placed)) {
-          setScene({ placed: stored.scene.placed.filter(scenePlacedIsUsable) });
+          const { background } = stored.scene;
+          setScene({
+            placed: stored.scene.placed.filter(scenePlacedIsUsable),
+            background: isSceneBackground(background)
+              ? background
+              : DEFAULT_SCENE.background,
+          });
         }
         if (stored.coloring) {
           setColoring({ pages: sanitizeColoringPages(stored.coloring.pages) });
@@ -781,6 +789,7 @@ export function GameProgressProvider({ children }) {
       .toString(36)
       .slice(2, 8)}`;
     setScene(prev => ({
+      ...prev,
       placed: [...prev.placed, { instanceId, itemId, kind, x, y }],
     }));
   }, []);
@@ -788,6 +797,7 @@ export function GameProgressProvider({ children }) {
   /** Move one already-placed instance to a new normalized position. */
   const movePlacedItem = useCallback((instanceId, x, y) => {
     setScene(prev => ({
+      ...prev,
       placed: prev.placed.map(p =>
         p.instanceId === instanceId ? { ...p, x, y } : p
       ),
@@ -797,6 +807,7 @@ export function GameProgressProvider({ children }) {
   /** Drop one placed instance - used when it's dragged off the scene. */
   const removePlacedItem = useCallback(instanceId => {
     setScene(prev => ({
+      ...prev,
       placed: prev.placed.filter(p => p.instanceId !== instanceId),
     }));
   }, []);
@@ -819,31 +830,41 @@ export function GameProgressProvider({ children }) {
    *   the reference animal is drawn in rather than pixels, so the stroke
    *   stays on the animal when the canvas changes size (rotation, another
    *   device). Older saved strokes have no flag and stay in pixels.
+   * @param {string} [stamp] - Stamp shape key; the stroke is then one point,
+   *   the centre of the stamp, and `width` the brush size that sets how big
+   *   it is.
    */
-  const addColorStroke = useCallback((animalId, color, points, width, unit) => {
-    if (!validIds.has(animalId) || points.length === 0) return;
-    const minDistance = unit ? MIN_UNIT_POINT_DISTANCE : MIN_POINT_DISTANCE;
-    const thinned = points.reduce((acc, p) => {
-      const last = acc[acc.length - 1];
-      if (last && Math.hypot(p.x - last.x, p.y - last.y) < minDistance) {
+  const addColorStroke = useCallback(
+    (animalId, color, points, width, unit, stamp) => {
+      if (!validIds.has(animalId) || points.length === 0) return;
+      const minDistance = unit ? MIN_UNIT_POINT_DISTANCE : MIN_POINT_DISTANCE;
+      const thinned = points.reduce((acc, p) => {
+        const last = acc[acc.length - 1];
+        if (last && Math.hypot(p.x - last.x, p.y - last.y) < minDistance) {
+          return acc;
+        }
+        acc.push(p);
         return acc;
-      }
-      acc.push(p);
-      return acc;
-    }, []);
-    setColoring(prev => {
-      const page = prev.pages[animalId] || { strokes: [] };
-      const nextStrokes = [
-        ...page.strokes,
-        unit
-          ? { color, points: thinned, width, unit: true }
-          : { color, points: thinned, width },
-      ].slice(-MAX_STROKES_PER_PAGE);
-      return {
-        pages: { ...prev.pages, [animalId]: { strokes: nextStrokes } },
-      };
-    });
-  }, []);
+      }, []);
+      setColoring(prev => {
+        const page = prev.pages[animalId] || { strokes: [] };
+        const nextStrokes = [
+          ...page.strokes,
+          {
+            color,
+            points: thinned,
+            width,
+            ...(unit && { unit: true }),
+            ...(stamp && { stamp }),
+          },
+        ].slice(-MAX_STROKES_PER_PAGE);
+        return {
+          pages: { ...prev.pages, [animalId]: { strokes: nextStrokes } },
+        };
+      });
+    },
+    []
+  );
 
   /** Remove the single most recently drawn stroke from an animal's page -
    * a simple one-step undo. Erased strokes (see `eraseStrokesNear`) are not
@@ -881,13 +902,20 @@ export function GameProgressProvider({ children }) {
         s.unit && frame
           ? { x: frame.x + sp.x * frame.size, y: frame.y + sp.y * frame.size }
           : sp;
-      const touched = s =>
-        s.points.some(raw => {
+      const touched = s => {
+        // A stamp is one point with a big shape around it: touching anywhere
+        // on the shape counts.
+        const reach =
+          s.stamp && s.unit && frame
+            ? Math.max(threshold, (s.width * frame.size * STAMP_SCALE) / 2)
+            : threshold;
+        return s.points.some(raw => {
           const sp = toScreen(s, raw);
           return points.some(
-            ep => Math.hypot(sp.x - ep.x, sp.y - ep.y) < threshold
+            ep => Math.hypot(sp.x - ep.x, sp.y - ep.y) < reach
           );
         });
+      };
       const nextStrokes = page.strokes.filter(s => !touched(s));
       if (nextStrokes.length === page.strokes.length) return prev;
       return {
@@ -930,7 +958,20 @@ export function GameProgressProvider({ children }) {
     () => setCountingState(DEFAULT_COUNTING),
     []
   );
-  const resetScene = useCallback(() => setScene(DEFAULT_SCENE), []);
+  // Clearing takes the animals away but leaves the child in the same place.
+  const resetScene = useCallback(
+    () => setScene(prev => ({ ...prev, placed: [] })),
+    []
+  );
+
+  /** Move on to the next backdrop for the child's scene. */
+  const nextSceneBackground = useCallback(() => {
+    setScene(prev => {
+      const i = SCENE_BACKGROUNDS.findIndex(b => b.key === prev.background);
+      const next = SCENE_BACKGROUNDS[(i + 1) % SCENE_BACKGROUNDS.length];
+      return { ...prev, background: next.key };
+    });
+  }, []);
 
   const value = useMemo(
     () => ({
@@ -979,6 +1020,7 @@ export function GameProgressProvider({ children }) {
       resetWhoseSound,
       resetCounting,
       resetScene,
+      nextSceneBackground,
     }),
     [
       hydrated,
@@ -1026,6 +1068,7 @@ export function GameProgressProvider({ children }) {
       resetWhoseSound,
       resetCounting,
       resetScene,
+      nextSceneBackground,
     ]
   );
 

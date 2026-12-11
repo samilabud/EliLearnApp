@@ -382,6 +382,9 @@ export default function ParentArea({ visible, currentLanguage, onClose }) {
                 </View>
               ))}
             </View>
+            <Text style={styles.version}>
+              {t(currentLanguage, 'aiVoicesNote')}
+            </Text>
 
             {/* Android only - the iOS build is a paid download instead, so
                 there's nothing to donate towards there. */}
