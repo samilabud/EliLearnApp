@@ -46,6 +46,13 @@ const PROMISE_KEYS = [
 // a purchase this app sells or processes itself.
 const PAYPAL_DONATE_URL = 'https://paypal.me/samilabud';
 
+// Where a parent can leave a rating. Only reachable from this gated screen, so
+// a child is never asked. Android only: the iOS listing needs its own App Store
+// id.
+const PLAY_APP_ID = 'com.elilearnapps.animaladventures';
+const PLAY_MARKET_URL = `market://details?id=${PLAY_APP_ID}`;
+const PLAY_WEB_URL = `https://play.google.com/store/apps/details?id=${PLAY_APP_ID}`;
+
 const appVersion =
   Constants?.expoConfig?.version || Constants?.manifest?.version || '';
 
@@ -125,6 +132,13 @@ export default function ParentArea({ visible, currentLanguage, onClose }) {
   const handleDonate = () => {
     tapFeedback();
     Linking.openURL(PAYPAL_DONATE_URL).catch(() => {});
+  };
+
+  const handleRate = () => {
+    tapFeedback();
+    Linking.openURL(PLAY_MARKET_URL)
+      .catch(() => Linking.openURL(PLAY_WEB_URL))
+      .catch(() => {});
   };
 
   const limitLabel = minutes =>
@@ -390,6 +404,19 @@ export default function ParentArea({ visible, currentLanguage, onClose }) {
                 there's nothing to donate towards there. */}
             {Platform.OS === 'android' && (
               <>
+                <BouncyButton
+                  onPress={handleRate}
+                  style={styles.rateButton}
+                  accessible
+                  accessibilityRole="button"
+                  accessibilityLabel={t(currentLanguage, 'a11yRate')}
+                >
+                  <MaterialIcons name="star" size={20} color="#ffffff" />
+                  <Text style={styles.donateButtonText}>
+                    {t(currentLanguage, 'rateLabel')}
+                  </Text>
+                </BouncyButton>
+
                 <Text style={styles.sectionLabel}>
                   {t(currentLanguage, 'supportTitle')}
                 </Text>
@@ -558,6 +585,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     borderRadius: 24,
     backgroundColor: '#0070BA',
+  },
+  rateButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 10,
+    minHeight: MIN_TOUCH_TARGET,
+    paddingHorizontal: 20,
+    borderRadius: 24,
+    backgroundColor: '#BD0000',
   },
   donateButtonText: {
     fontSize: 18,

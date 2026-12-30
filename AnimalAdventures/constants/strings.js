@@ -162,6 +162,8 @@ export const STRINGS = {
     brandCredit: 'EliLearn Apps',
     supportTitle: 'Support the developer',
     donateLabel: 'Donate via PayPal',
+    rateLabel: 'Rate the app',
+    a11yRate: 'Rate the app on Google Play',
 
     // Play time
     timeUpTitle: 'Play time is over',
@@ -446,6 +448,8 @@ export const STRINGS = {
     brandCredit: 'EliLearn Apps',
     supportTitle: 'Apoya al desarrollador',
     donateLabel: 'Donar con PayPal',
+    rateLabel: 'Calificar la app',
+    a11yRate: 'Calificar la app en Google Play',
 
     // Tiempo de juego
     timeUpTitle: 'Se acabó el tiempo de juego',
