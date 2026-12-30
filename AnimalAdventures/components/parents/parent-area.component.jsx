@@ -212,55 +212,59 @@ export default function ParentArea({ visible, currentLanguage, onClose }) {
               />
             </View>
 
-            <View style={styles.row}>
-              <View style={styles.rowTextGroup}>
+            <View>
+              <View style={styles.row}>
                 <Text style={styles.rowLabel}>
                   {t(currentLanguage, 'slowVoiceLabel')}
                 </Text>
-                <Text style={styles.rowHint}>
-                  {t(currentLanguage, 'slowVoiceHint')}
-                </Text>
+                <Switch
+                  value={slowVoice}
+                  onValueChange={handleSlowVoice}
+                  disabled={!voiceEnabled}
+                  trackColor={{ false: '#C8D6DE', true: '#BD0000' }}
+                  thumbColor="#ffffff"
+                  accessibilityLabel={t(
+                    currentLanguage,
+                    'a11ySlowVoiceToggle',
+                    {
+                      state: slowVoice
+                        ? t(currentLanguage, 'off')
+                        : t(currentLanguage, 'on'),
+                    }
+                  )}
+                />
               </View>
-              <Switch
-                value={slowVoice}
-                onValueChange={handleSlowVoice}
-                disabled={!voiceEnabled}
-                trackColor={{ false: '#C8D6DE', true: '#BD0000' }}
-                thumbColor="#ffffff"
-                accessibilityLabel={t(currentLanguage, 'a11ySlowVoiceToggle', {
-                  state: slowVoice
-                    ? t(currentLanguage, 'off')
-                    : t(currentLanguage, 'on'),
-                })}
-              />
+              <Text style={styles.rowHint}>
+                {t(currentLanguage, 'slowVoiceHint')}
+              </Text>
             </View>
 
             {/* Ambient bubbles - the one purely decorative effect, and the
                 one most worth switching off on an older phone. */}
-            <View style={styles.row}>
-              <View style={styles.rowTextGroup}>
+            <View>
+              <View style={styles.row}>
                 <Text style={styles.rowLabel}>
                   {t(currentLanguage, 'ambientEffectsLabel')}
                 </Text>
-                <Text style={styles.rowHint}>
-                  {t(currentLanguage, 'ambientEffectsHint')}
-                </Text>
+                <Switch
+                  value={ambientEffectsEnabled}
+                  onValueChange={handleAmbientEffects}
+                  trackColor={{ false: '#C8D6DE', true: '#BD0000' }}
+                  thumbColor="#ffffff"
+                  accessibilityLabel={t(
+                    currentLanguage,
+                    'a11yAmbientEffectsToggle',
+                    {
+                      state: ambientEffectsEnabled
+                        ? t(currentLanguage, 'off')
+                        : t(currentLanguage, 'on'),
+                    }
+                  )}
+                />
               </View>
-              <Switch
-                value={ambientEffectsEnabled}
-                onValueChange={handleAmbientEffects}
-                trackColor={{ false: '#C8D6DE', true: '#BD0000' }}
-                thumbColor="#ffffff"
-                accessibilityLabel={t(
-                  currentLanguage,
-                  'a11yAmbientEffectsToggle',
-                  {
-                    state: ambientEffectsEnabled
-                      ? t(currentLanguage, 'off')
-                      : t(currentLanguage, 'on'),
-                  }
-                )}
-              />
+              <Text style={styles.rowHint}>
+                {t(currentLanguage, 'ambientEffectsHint')}
+              </Text>
             </View>
 
             {/* Daily play limit */}
@@ -519,12 +523,10 @@ const styles = StyleSheet.create({
     color: '#0A3D62',
     fontWeight: '600',
   },
-  rowTextGroup: {
-    flex: 1,
-    paddingRight: 12,
-  },
+  // Sits under its row at full width. Beside the switch, Android measured the
+  // hint as one line, then wrapped it and cut the second off.
   rowHint: {
-    marginTop: 2,
+    marginTop: -6,
     fontSize: 14,
     color: '#8A9BA6',
   },
@@ -572,7 +574,9 @@ const styles = StyleSheet.create({
   promiseText: {
     fontSize: 18,
     color: '#333333',
-    flexShrink: 1,
+    // A full-width box, not a shrink-to-fit one: Android mis-measures the
+    // latter and drops the last word of the line.
+    flex: 1,
   },
   // PayPal's own brand blue, so this reads as "leaves to PayPal" rather
   // than looking like another in-app control.
