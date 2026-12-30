@@ -15,7 +15,11 @@ import {
 } from 'react-native';
 import { useAudioPlayer } from 'expo-audio';
 import LottieView from 'lottie-react-native';
-import { t } from '../../constants';
+import { t, MIN_TOUCH_TARGET } from '../../constants';
+import { SCENE_BACKGROUNDS } from '../../constants/scenes';
+import { MaterialIcons } from '@expo/vector-icons';
+import { BouncyButton } from '../utility/bouncy-button.component';
+import { FitText } from '../utility/fit-text.component';
 import { CATEGORY_COLORS, PALETTE, RADIUS } from '../../constants/theme';
 import { useResponsive } from '../../utils/use-responsive';
 import { animalList, iconScaleStyle, sceneScale } from '../animals/animal.list';
@@ -265,8 +269,16 @@ export default function BuildSceneGame({
     movePlacedItem,
     removePlacedItem,
     resetScene,
+    nextSceneBackground,
     markAnimalMet,
   } = useGameProgress();
+  const place =
+    SCENE_BACKGROUNDS.find(b => b.key === scene.background) ||
+    SCENE_BACKGROUNDS[0];
+  const handleNextPlace = useCallback(() => {
+    tapFeedback();
+    nextSceneBackground();
+  }, [nextSceneBackground]);
 
   // A first star once the scene has a handful of things in it.
   const starToast = useCreativeStar('buildScene', scene.placed.length >= 5);
@@ -515,53 +527,79 @@ export default function BuildSceneGame({
       }
     >
       <View style={styles.layout}>
-        <View
-          ref={sceneRef}
-          onLayout={handleSceneLayout}
-          style={styles.scene}
-          // Only one opaque accessible element while empty (announcing the
-          // drop zone + hint) - once animals are placed, each one needs its
-          // own independent accessibility label, which a single `accessible`
-          // container here would otherwise swallow.
-          accessible={scene.placed.length === 0}
-          accessibilityLabel={t(currentLanguage, 'a11ySceneDropZone')}
-        >
-          <View style={styles.sky} />
-          <View style={styles.ground} />
+        <View style={styles.sceneWrap}>
+          <View
+            ref={sceneRef}
+            onLayout={handleSceneLayout}
+            style={styles.scene}
+            // Only one opaque accessible element while empty (announcing the
+            // drop zone + hint) - once animals are placed, each one needs its
+            // own independent accessibility label, which a single `accessible`
+            // container here would otherwise swallow.
+            accessible={scene.placed.length === 0}
+            accessibilityLabel={t(currentLanguage, 'a11ySceneDropZone')}
+          >
+            <View style={[styles.sky, { backgroundColor: place.sky }]} />
+            <View style={[styles.ground, { backgroundColor: place.ground }]} />
 
-          {scene.placed.map(p => {
-            const item =
-              p.kind === 'scenery'
-                ? sceneryById[p.itemId]
-                : animalsById[p.itemId];
-            if (!item) return null;
-            return (
-              <DraggableItem
-                key={p.instanceId}
-                item={item}
-                currentLanguage={currentLanguage}
-                size={placedSizeFor(item, scale)}
-                isPlaced
-                left={p.x * sceneSize.width - placedSizeFor(item, scale) / 2}
-                top={p.y * sceneSize.height - placedSizeFor(item, scale) / 2}
-                hidden={drag?.key === p.instanceId}
-                onTap={() => handlePlacedTap(item)}
-                onDragStart={(pageX, pageY) =>
-                  beginDrag(
-                    p.instanceId,
-                    item,
-                    placedSizeFor(item, scale),
-                    pageX,
-                    pageY
-                  )
-                }
-                onDragMove={moveDrag}
-                onDragEnd={(pageX, pageY, moved) =>
-                  handlePlacedDragEnd(p.instanceId, pageX, pageY, moved)
-                }
-              />
-            );
-          })}
+            {scene.placed.map(p => {
+              const item =
+                p.kind === 'scenery'
+                  ? sceneryById[p.itemId]
+                  : animalsById[p.itemId];
+              if (!item) return null;
+              return (
+                <DraggableItem
+                  key={p.instanceId}
+                  item={item}
+                  currentLanguage={currentLanguage}
+                  size={placedSizeFor(item, scale)}
+                  isPlaced
+                  left={p.x * sceneSize.width - placedSizeFor(item, scale) / 2}
+                  top={p.y * sceneSize.height - placedSizeFor(item, scale) / 2}
+                  hidden={drag?.key === p.instanceId}
+                  onTap={() => handlePlacedTap(item)}
+                  onDragStart={(pageX, pageY) =>
+                    beginDrag(
+                      p.instanceId,
+                      item,
+                      placedSizeFor(item, scale),
+                      pageX,
+                      pageY
+                    )
+                  }
+                  onDragMove={moveDrag}
+                  onDragEnd={(pageX, pageY, moved) =>
+                    handlePlacedDragEnd(p.instanceId, pageX, pageY, moved)
+                  }
+                />
+              );
+            })}
+          </View>
+          {/* A sibling of the scene, so it is its own button for a screen
+              reader and a touch on it never grabs an animal. */}
+          <View style={styles.placeWrap}>
+            <BouncyButton
+              style={styles.placeButton}
+              onPress={handleNextPlace}
+              accessible
+              accessibilityRole="button"
+              accessibilityLabel={t(currentLanguage, 'a11yChangePlace', {
+                place: t(currentLanguage, place.nameKey),
+              })}
+            >
+              <View style={styles.placeFill} importantForAccessibility="no" />
+              <MaterialIcons name="landscape" size={26} color={PALETTE.ink} />
+              <FitText
+                font="body"
+                style={styles.placeText}
+                maxLines={1}
+                minScale={0.8}
+              >
+                {t(currentLanguage, place.nameKey)}
+              </FitText>
+            </BouncyButton>
+          </View>
         </View>
 
         <ScrollView
@@ -641,6 +679,37 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 12,
   },
+  sceneWrap: {
+    flex: 1,
+  },
+  // Positioned by a wrapper: BouncyButton styles its inner view only.
+  placeWrap: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+  },
+  placeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: MIN_TOUCH_TARGET,
+    paddingHorizontal: 14,
+  },
+  placeFill: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: PALETTE.white,
+    borderRadius: RADIUS.pill,
+    borderWidth: 3,
+    borderColor: PALETTE.gold,
+  },
+  placeText: {
+    fontSize: 16,
+    color: PALETTE.ink,
+  },
   scene: {
     flex: 1,
     borderRadius: RADIUS.md,
@@ -654,7 +723,6 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: '65%',
-    backgroundColor: '#8ECBEE',
   },
   ground: {
     position: 'absolute',
@@ -662,7 +730,6 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: '35%',
-    backgroundColor: '#8FCB6B',
   },
   tray: {
     flexGrow: 0,

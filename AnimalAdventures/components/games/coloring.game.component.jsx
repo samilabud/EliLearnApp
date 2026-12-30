@@ -1,16 +1,32 @@
 import React, {
+  memo,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
-import { PanResponder, ScrollView, StyleSheet, View } from 'react-native';
+import {
+  FlatList,
+  PanResponder,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { useAudioPlayer } from 'expo-audio';
 import LottieView from 'lottie-react-native';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import { MaterialIcons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { t, MIN_TOUCH_TARGET } from '../../constants';
+import {
+  BRUSH_SIZES,
+  COLORS,
+  RAINBOW,
+  RAINBOW_STOPS,
+  STAMPS,
+  STAMP_KEYS,
+  STAMP_SCALE,
+} from '../../constants/coloring';
 import {
   CATEGORY_COLORS,
   PALETTE as THEME,
@@ -31,6 +47,15 @@ import { GameScreen } from '../utility/game-screen.component';
 import { useInstructionPrompt } from '../../utils/use-instruction-prompt';
 
 const TRAY_ITEM_SIZE = 56;
+// How strongly the animal shows through while coloring.
+const REFERENCE_OPACITY = 0.18;
+const COLOR_COLUMNS = Array.from(
+  { length: Math.ceil(COLORS.length / 2) },
+  (_, i) => COLORS.slice(i * 2, i * 2 + 2)
+);
+// One shared array, so an empty page does not re-render the artwork.
+const NO_STROKES = [];
+const PAINT_OUTLINE = 'rgba(10, 61, 98, 0.35)';
 const STROKE_WIDTH = 14;
 
 // How close (canvas px) an eraser pass has to come to a stroke's own points
@@ -47,34 +72,21 @@ const ERASE_THRESHOLD = 26;
 // new stroke.
 const ERASE_LIVE_THROTTLE = 14;
 
-const BRUSH_SIZES = [
-  { width: 8, key: 'brushSizeSmall' },
-  { width: 14, key: 'brushSizeMedium' },
-  { width: 22, key: 'brushSizeLarge' },
-];
-
-const PALETTE = [
-  { color: '#E74C3C', nameKey: 'colorRed' },
-  { color: '#F39C12', nameKey: 'colorOrange' },
-  { color: '#F1C40F', nameKey: 'colorYellow' },
-  { color: '#2ECC71', nameKey: 'colorGreen' },
-  { color: '#3498DB', nameKey: 'colorBlue' },
-  { color: '#9B59B6', nameKey: 'colorPurple' },
-  { color: '#FF6FA5', nameKey: 'colorPink' },
-  { color: '#8B5E3C', nameKey: 'colorBrown' },
-  { color: '#2C2C2C', nameKey: 'colorBlack' },
-  { color: '#FFFFFF', nameKey: 'colorWhite' },
-];
-
 /** `points` (plain {x,y} pairs, in canvas-local coordinates) to an SVG path
  * string - identical in spirit to trace-letter.game.component.jsx's
  * `pathD` reduce, just without that file's "move" flag since every call
  * here is already one single continuous stroke. */
 const toPathD = points =>
-  points.reduce(
-    (acc, p, i) => acc + (i === 0 ? `M ${p.x} ${p.y} ` : `L ${p.x} ${p.y} `),
-    ''
-  );
+  points.length === 1
+    ? // A single tap: a hair-length line, which round caps draw as a dot.
+      `M ${points[0].x} ${points[0].y} L ${points[0].x + 0.1} ${points[0].y}`
+    : points.reduce(
+        (acc, p, i) =>
+          acc + (i === 0 ? `M ${p.x} ${p.y} ` : `L ${p.x} ${p.y} `),
+        ''
+      );
+
+const STAMPS_BY_KEY = Object.fromEntries(STAMPS.map(s => [s.key, s]));
 
 /**
  * The square the faint reference animal is drawn in: as large as the canvas
@@ -100,6 +112,190 @@ const strokeOnScreen = (stroke, frame) =>
       }
     : { points: stroke.points, width: stroke.width || STROKE_WIDTH };
 
+/** The rainbow paints: one sweeping across the canvas for lines, one that
+ * fits inside each stamp. */
+function RainbowDefs({ size }) {
+  const stops = RAINBOW_STOPS.map((color, i) => (
+    <Stop
+      key={color}
+      offset={i / (RAINBOW_STOPS.length - 1)}
+      stopColor={color}
+    />
+  ));
+  return (
+    <Defs>
+      {/* In canvas units: a flat line has no height of its own to spread a
+          gradient over, and would not be drawn at all. */}
+      <LinearGradient
+        id="rainbowLine"
+        gradientUnits="userSpaceOnUse"
+        x1="0"
+        y1="0"
+        x2={size.width || 1}
+        y2={size.height || 1}
+      >
+        {stops}
+      </LinearGradient>
+      <LinearGradient id="rainbowStamp" x1="0" y1="0" x2="1" y2="1">
+        {stops}
+      </LinearGradient>
+    </Defs>
+  );
+}
+
+const paintFor = (color, stamp) =>
+  color === RAINBOW ? `url(#${stamp ? 'rainbowStamp' : 'rainbowLine'})` : color;
+
+/**
+ * Everything already painted. Memoized so that picking a color or a tool does
+ * not rebuild every saved line.
+ */
+const Artwork = memo(function Artwork({ strokes, frame }) {
+  return strokes.map((stroke, i) => {
+    const { points, width } = strokeOnScreen(stroke, frame);
+    const stamp = STAMPS_BY_KEY[stroke.stamp];
+    if (stamp) {
+      const size = width * STAMP_SCALE;
+      return (
+        <Path
+          key={i}
+          d={stamp.path}
+          fill={paintFor(stroke.color, true)}
+          stroke={PAINT_OUTLINE}
+          strokeWidth={3}
+          transform={`translate(${points[0].x - size / 2} ${
+            points[0].y - size / 2
+          }) scale(${size / 100})`}
+        />
+      );
+    }
+    return (
+      <Path
+        key={i}
+        d={toPathD(points)}
+        stroke={paintFor(stroke.color)}
+        strokeWidth={width}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      />
+    );
+  });
+});
+
+/**
+ * The animals to choose from. Memoized and virtualized: it holds two dozen
+ * Lottie views, far too many to mount or re-render for every color change.
+ */
+const AnimalTray = memo(function AnimalTray({
+  animalId,
+  coloredIds,
+  itemSize,
+  currentLanguage,
+  onSelect,
+}) {
+  const lottieRefs = useRef({});
+
+  const renderItem = ({ item: a }) => {
+    const name = currentLanguage === 'en' ? a.name : a.spanish_name;
+    const colored = coloredIds.includes(a.id);
+    return (
+      <BouncyButton
+        style={[
+          styles.trayItemWrapper,
+          a.id === animalId && styles.trayItemActive,
+        ]}
+        onPress={() => {
+          onSelect(a);
+          // Only the tapped thumbnail moves.
+          lottieRefs.current[a.id]?.play();
+        }}
+        accessible
+        accessibilityRole="button"
+        accessibilityState={{ selected: a.id === animalId }}
+        accessibilityLabel={t(
+          currentLanguage,
+          colored ? 'a11yColoredAnimal' : 'a11yColoringAnimal',
+          { animal: name }
+        )}
+      >
+        <LottieView
+          ref={r => {
+            lottieRefs.current[a.id] = r;
+          }}
+          autoPlay={false}
+          loop={false}
+          resizeMode="contain"
+          source={a.animation_path}
+          style={[{ width: itemSize, height: itemSize }, iconScaleStyle(a)]}
+        />
+        {colored && (
+          <View style={styles.coloredMark}>
+            <MaterialIcons name="brush" size={14} color={THEME.ink} />
+          </View>
+        )}
+      </BouncyButton>
+    );
+  };
+
+  return (
+    <FlatList
+      horizontal
+      data={animalList}
+      extraData={`${animalId}|${coloredIds.join()}|${currentLanguage}`}
+      keyExtractor={a => a.id}
+      renderItem={renderItem}
+      initialNumToRender={7}
+      windowSize={5}
+      showsHorizontalScrollIndicator={false}
+      style={[styles.tray, { maxHeight: itemSize + 24 }]}
+      contentContainerStyle={styles.trayContent}
+    />
+  );
+});
+
+/** One labelled button in the tool row. */
+function ToolButton({
+  label,
+  a11yLabel,
+  selected,
+  disabled,
+  onPress,
+  children,
+}) {
+  return (
+    // The wrapper takes an equal share of the row; BouncyButton on its own
+    // only grows as wide as its label.
+    <View style={styles.toolSlot}>
+      <BouncyButton
+        style={[styles.toolButton, disabled && styles.disabled]}
+        onPress={onPress}
+        hitSlop={6}
+        accessible
+        accessibilityRole="button"
+        accessibilityState={{ selected: !!selected, disabled: !!disabled }}
+        accessibilityLabel={a11yLabel}
+      >
+        {/* Fill on a sibling: Android clips text in a pressable view that has
+          both a border radius and a fill. */}
+        <View
+          style={[styles.toolFill, selected && styles.toolFillSelected]}
+          importantForAccessibility="no"
+        />
+        <View style={styles.toolIcon}>{children}</View>
+        <FitText
+          font="body"
+          style={styles.toolText}
+          maxLines={1}
+          minScale={0.7}
+        >
+          {label}
+        </FitText>
+      </BouncyButton>
+    </View>
+  );
+}
+
 export default function ColoringGame({
   currentLanguage,
   setCurrentLanguage,
@@ -124,21 +320,21 @@ export default function ColoringGame({
   const soundPlayer = useAudioPlayer(null);
   const voicePlayer = useAudioPlayer(null);
   const voiceTimer = useRef(null);
-  // One per tray thumbnail, so a tap can play just that one - see
-  // handleSelectAnimal. Every tray Lottie used to autoPlay/loop at once,
-  // which was the actual source of this screen running slow on a real
-  // device with 24+ of them animating simultaneously.
-  const lottieRefs = useRef({});
-
   const [animalId, setAnimalId] = useState(animalList[0].id);
   const animal = useMemo(
     () => animalList.find(a => a.id === animalId) || animalList[0],
     [animalId]
   );
 
-  const [activeColor, setActiveColor] = useState(PALETTE[0].color);
+  const [activeColor, setActiveColor] = useState('#E74C3C');
   const [brushWidth, setBrushWidth] = useState(BRUSH_SIZES[1].width);
-  const [isErasing, setIsErasing] = useState(false);
+  // 'brush', 'stamp' or 'eraser'.
+  const [tool, setTool] = useState('brush');
+  const [stampKey, setStampKey] = useState(STAMP_KEYS[0]);
+  // "Look": shows the animal in its real colors, to copy from.
+  const [peeking, setPeeking] = useState(false);
+  const isErasing = tool === 'eraser';
+  const stamping = tool === 'stamp';
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const frame = useMemo(() => drawingFrame(canvasSize), [canvasSize]);
   // Latest-ref for the PanResponder, built once - see activeColorRef below.
@@ -167,6 +363,11 @@ export default function ColoringGame({
   const [startD, setStartD] = useState('');
   const currentPointsRef = useRef([]);
   const livePathRef = useRef(null);
+  // Where the canvas sits on screen, learned from the first touch of each
+  // stroke. Later points use the screen position minus this: `locationX`
+  // switches to whatever view the finger is currently over (the Look button,
+  // say), which made a line jump to the far corner.
+  const originRef = useRef({ x: 0, y: 0 });
   // Throttles live erasing - see ERASE_LIVE_THROTTLE.
   const lastErasePointRef = useRef(null);
   // Latest-ref set so the PanResponder (built once below) always commits
@@ -181,10 +382,14 @@ export default function ColoringGame({
   useEffect(() => {
     brushWidthRef.current = brushWidth;
   }, [brushWidth]);
-  const isErasingRef = useRef(isErasing);
+  const toolRef = useRef(tool);
   useEffect(() => {
-    isErasingRef.current = isErasing;
-  }, [isErasing]);
+    toolRef.current = tool;
+  }, [tool]);
+  const stampKeyRef = useRef(stampKey);
+  useEffect(() => {
+    stampKeyRef.current = stampKey;
+  }, [stampKey]);
   const animalIdRef = useRef(animalId);
   useEffect(() => {
     animalIdRef.current = animalId;
@@ -226,25 +431,27 @@ export default function ColoringGame({
   // erase pass over the whole gesture as a safety net for anything the
   // throttled live erasing in onPanResponderMove below might have missed.
   const finishStroke = useCallback(() => {
-    if (currentPointsRef.current.length > 1) {
+    const points = currentPointsRef.current;
+    if (points.length > 0) {
       const f = frameRef.current;
-      if (isErasingRef.current) {
-        eraseStrokesNear(
-          animalIdRef.current,
-          currentPointsRef.current,
-          ERASE_THRESHOLD,
-          f
-        );
+      if (toolRef.current === 'eraser') {
+        eraseStrokesNear(animalIdRef.current, points, ERASE_THRESHOLD, f);
       } else if (f.size > 0) {
+        const stamp =
+          toolRef.current === 'stamp' ? stampKeyRef.current : undefined;
+        // A stamp lands where the finger lifts, so it can be slid into place.
+        const used = stamp ? points.slice(-1) : points;
+        if (stamp) tapFeedback();
         addColorStroke(
           animalIdRef.current,
           activeColorRef.current,
-          currentPointsRef.current.map(p => ({
+          used.map(p => ({
             x: (p.x - f.x) / f.size,
             y: (p.y - f.y) / f.size,
           })),
           brushWidthRef.current / f.size,
-          true
+          true,
+          stamp
         );
       }
     }
@@ -271,15 +478,17 @@ export default function ColoringGame({
         onMoveShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponderCapture: () => true,
         onPanResponderGrant: evt => {
-          const { locationX, locationY } = evt.nativeEvent;
+          const { locationX, locationY, pageX, pageY } = evt.nativeEvent;
+          originRef.current = { x: pageX - locationX, y: pageY - locationY };
           const point = { x: locationX, y: locationY };
           currentPointsRef.current = [point];
           // Mounts the live-preview Path for this gesture, starting at
           // this first point - every point after this one is pushed via
           // setNativeProps in onPanResponderMove instead.
           setStartD(toPathD([point]));
-          setIsDrawing(true);
-          if (isErasingRef.current) {
+          setIsDrawing(toolRef.current !== 'stamp');
+          setPeeking(false);
+          if (toolRef.current === 'eraser') {
             lastErasePointRef.current = point;
             eraseStrokesNear(
               animalIdRef.current,
@@ -290,8 +499,11 @@ export default function ColoringGame({
           }
         },
         onPanResponderMove: evt => {
-          const { locationX, locationY } = evt.nativeEvent;
-          const point = { x: locationX, y: locationY };
+          const { pageX, pageY } = evt.nativeEvent;
+          const point = {
+            x: pageX - originRef.current.x,
+            y: pageY - originRef.current.y,
+          };
           currentPointsRef.current = [...currentPointsRef.current, point];
           // Bypasses React/setState entirely for the hot path - pushing a
           // new `d` straight to the native SVG node every move event, so
@@ -299,7 +511,7 @@ export default function ColoringGame({
           livePathRef.current?.setNativeProps({
             d: toPathD(currentPointsRef.current),
           });
-          if (isErasingRef.current) {
+          if (toolRef.current === 'eraser') {
             const last = lastErasePointRef.current;
             if (
               !last ||
@@ -333,7 +545,7 @@ export default function ColoringGame({
       setAnimalId(a.id);
       markAnimalMet(a.id, 'coloring');
       playAnimal(a);
-      lottieRefs.current[a.id]?.play();
+      setPeeking(false);
     },
     [markAnimalMet, playAnimal]
   );
@@ -341,20 +553,48 @@ export default function ColoringGame({
   const handleSelectColor = useCallback(color => {
     tapFeedback();
     setActiveColor(color);
-    setIsErasing(false);
+    // Picking a color means "paint with this", so it puts the eraser away.
+    setTool(prev => (prev === 'eraser' ? 'brush' : prev));
   }, []);
 
-  const handleToggleEraser = useCallback(() => {
+  const handleSelectTool = useCallback(next => {
     tapFeedback();
-    setIsErasing(prev => !prev);
+    setTool(next);
   }, []);
 
-  const handleSelectBrushSize = useCallback(width => {
+  // The first tap picks the stamp; tapping it again changes the shape.
+  const handleStamp = useCallback(() => {
     tapFeedback();
-    setBrushWidth(width);
+    if (toolRef.current !== 'stamp') {
+      setTool('stamp');
+      return;
+    }
+    setStampKey(
+      prev => STAMP_KEYS[(STAMP_KEYS.indexOf(prev) + 1) % STAMP_KEYS.length]
+    );
   }, []);
 
-  const strokes = coloring.pages[animalId]?.strokes || [];
+  const handleCycleSize = useCallback(() => {
+    tapFeedback();
+    setBrushWidth(prev => {
+      const i = BRUSH_SIZES.findIndex(s => s.width === prev);
+      return BRUSH_SIZES[(i + 1) % BRUSH_SIZES.length].width;
+    });
+  }, []);
+
+  const handleTogglePeek = useCallback(() => {
+    tapFeedback();
+    setPeeking(prev => !prev);
+  }, []);
+
+  const strokes = coloring.pages[animalId]?.strokes || NO_STROKES;
+  const coloredIds = useMemo(
+    () =>
+      Object.keys(coloring.pages).filter(
+        id => coloring.pages[id].strokes.length > 0
+      ),
+    [coloring.pages]
+  );
   // A first star once a page has real colour on it.
   const starToast = useCreativeStar('coloring', strokes.length >= 6);
 
@@ -386,201 +626,188 @@ export default function ColoringGame({
 
   const trayItemSize = Math.round(TRAY_ITEM_SIZE * scale);
 
+  const stamp = STAMPS_BY_KEY[stampKey];
+  const sizeEntry =
+    BRUSH_SIZES.find(s => s.width === brushWidth) || BRUSH_SIZES[1];
+  // The size dot is drawn smaller than the real brush so the largest fits.
+  const sizeDot = Math.round(8 + brushWidth * 0.6);
+
   const canvas = (
-    <View
-      style={styles.canvas}
-      onLayout={handleCanvasLayout}
-      {...(panResponder ? panResponder.panHandlers : {})}
-      accessible={true}
-      accessibilityLabel={t(currentLanguage, 'a11yColoringCanvas', {
-        animal: animalName,
-      })}
-    >
-      {frame.size > 0 && (
-        <LottieView
-          autoPlay={false}
-          loop={false}
-          resizeMode="contain"
-          source={animal.animation_path}
-          style={[
-            styles.reference,
-            {
-              left: frame.x,
-              top: frame.y,
-              width: frame.size,
-              height: frame.size,
-            },
-          ]}
-          pointerEvents="none"
-        />
-      )}
-      <Svg
-        width={canvasSize.width}
-        height={canvasSize.height}
-        style={StyleSheet.absoluteFill}
+    <View style={styles.canvasWrap}>
+      <View
+        style={styles.canvas}
+        onLayout={handleCanvasLayout}
+        {...(panResponder ? panResponder.panHandlers : {})}
+        accessible={true}
+        accessibilityLabel={t(currentLanguage, 'a11yColoringCanvas', {
+          animal: animalName,
+        })}
       >
-        {strokes.map((stroke, i) => {
-          const onScreen = strokeOnScreen(stroke, frame);
-          return (
+        {frame.size > 0 && (
+          <LottieView
+            autoPlay={false}
+            loop={false}
+            resizeMode="contain"
+            source={animal.animation_path}
+            style={[
+              styles.reference,
+              {
+                left: frame.x,
+                top: frame.y,
+                width: frame.size,
+                height: frame.size,
+                opacity: peeking ? 1 : REFERENCE_OPACITY,
+              },
+            ]}
+            pointerEvents="none"
+          />
+        )}
+        <Svg
+          width={canvasSize.width}
+          height={canvasSize.height}
+          style={[StyleSheet.absoluteFill, peeking && styles.artworkHidden]}
+        >
+          <RainbowDefs size={canvasSize} />
+          <Artwork strokes={strokes} frame={frame} />
+          {isDrawing && (
             <Path
-              key={i}
-              d={toPathD(onScreen.points)}
-              stroke={stroke.color}
-              strokeWidth={onScreen.width}
+              ref={livePathRef}
+              // Only the starting point at mount time - every point
+              // after this is pushed straight to the native node via
+              // setNativeProps in onPanResponderMove, not through this
+              // prop, so re-renders don't gate how fast the line grows.
+              d={startD}
+              stroke={isErasing ? '#999999' : paintFor(activeColor)}
+              strokeWidth={isErasing ? ERASE_THRESHOLD : brushWidth}
+              strokeDasharray={isErasing ? '2,10' : undefined}
+              strokeOpacity={isErasing ? 0.5 : 1}
               strokeLinecap="round"
               strokeLinejoin="round"
               fill="none"
             />
-          );
-        })}
-        {isDrawing && (
-          <Path
-            ref={livePathRef}
-            // Only the starting point at mount time - every point
-            // after this is pushed straight to the native node via
-            // setNativeProps in onPanResponderMove, not through this
-            // prop, so re-renders don't gate how fast the line grows.
-            d={startD}
-            stroke={isErasing ? '#999999' : activeColor}
-            strokeWidth={isErasing ? ERASE_THRESHOLD : brushWidth}
-            strokeDasharray={isErasing ? '2,10' : undefined}
-            strokeOpacity={isErasing ? 0.5 : 1}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            fill="none"
-          />
-        )}
-      </Svg>
+          )}
+        </Svg>
+      </View>
+      {/* Siblings of the canvas, so tapping them never paints. Up here
+          rather than in the tool row, which has no room for a fifth label
+          on a small phone in Spanish. */}
+      <View style={styles.undoWrap} pointerEvents="box-none">
+        <ToolButton
+          label={t(currentLanguage, 'undoShort')}
+          a11yLabel={t(currentLanguage, 'a11yUndo')}
+          disabled={strokes.length === 0}
+          onPress={handleUndo}
+        >
+          <MaterialIcons name="undo" size={24} color={THEME.ink} />
+        </ToolButton>
+      </View>
+      <View style={styles.peekWrap} pointerEvents="box-none">
+        <ToolButton
+          label={t(currentLanguage, 'peekShort')}
+          a11yLabel={t(currentLanguage, 'a11yPeek')}
+          selected={peeking}
+          onPress={handleTogglePeek}
+        >
+          <MaterialIcons name="visibility" size={24} color={THEME.ink} />
+        </ToolButton>
+      </View>
     </View>
   );
 
-  const brushRow = (
-    <View style={styles.brushSizes}>
-      <BouncyButton
-        style={[styles.toolButton, strokes.length === 0 && styles.disabled]}
-        onPress={handleUndo}
-        hitSlop={8}
-        accessible
-        accessibilityRole="button"
-        accessibilityState={{ disabled: strokes.length === 0 }}
-        accessibilityLabel={t(currentLanguage, 'a11yUndo')}
+  const toolRow = (
+    <View style={styles.toolRow}>
+      <ToolButton
+        label={t(currentLanguage, 'brushShort')}
+        a11yLabel={t(currentLanguage, 'a11yBrush')}
+        selected={tool === 'brush'}
+        onPress={() => handleSelectTool('brush')}
       >
-        {/* Fill on a sibling: Android clips text in a pressable view that
-            has both a border radius and a fill. */}
-        <View style={styles.toolFill} importantForAccessibility="no" />
-        <MaterialIcons name="undo" size={24} color={THEME.ink} />
-        <FitText
-          font="body"
-          style={styles.toolText}
-          maxLines={1}
-          minScale={0.8}
-        >
-          {t(currentLanguage, 'undoShort')}
-        </FitText>
-      </BouncyButton>
-      {BRUSH_SIZES.map(({ width, key }) => (
-        <BouncyButton
-          key={width}
-          style={[
-            styles.sizeButton,
-            brushWidth === width && styles.sizeButtonActive,
-          ]}
-          onPress={() => handleSelectBrushSize(width)}
-          hitSlop={8}
-          accessible
-          accessibilityRole="button"
-          accessibilityState={{ selected: brushWidth === width }}
-          accessibilityLabel={t(currentLanguage, 'a11yBrushSize', {
-            size: t(currentLanguage, key),
-          })}
-        >
-          <View
-            style={{
-              width: width + 6,
-              height: width + 6,
-              borderRadius: (width + 6) / 2,
-              backgroundColor: THEME.ink,
-            }}
-          />
-        </BouncyButton>
-      ))}
+        <MaterialIcons name="brush" size={24} color={THEME.ink} />
+      </ToolButton>
+      <ToolButton
+        label={t(currentLanguage, stamp.nameKey)}
+        a11yLabel={t(currentLanguage, 'a11yStamp', {
+          shape: t(currentLanguage, stamp.nameKey),
+        })}
+        selected={stamping}
+        onPress={handleStamp}
+      >
+        <MaterialCommunityIcons name={stamp.icon} size={26} color={THEME.ink} />
+      </ToolButton>
+      <ToolButton
+        label={t(currentLanguage, 'sizeShort')}
+        a11yLabel={t(currentLanguage, 'a11yBrushSize', {
+          size: t(currentLanguage, sizeEntry.key),
+        })}
+        onPress={handleCycleSize}
+      >
+        <View
+          style={{
+            width: sizeDot,
+            height: sizeDot,
+            borderRadius: sizeDot / 2,
+            backgroundColor: THEME.ink,
+          }}
+        />
+      </ToolButton>
+      <ToolButton
+        label={t(currentLanguage, 'eraserShort')}
+        a11yLabel={t(currentLanguage, 'a11yEraser')}
+        selected={isErasing}
+        onPress={() => handleSelectTool('eraser')}
+      >
+        <MaterialCommunityIcons name="eraser" size={24} color={THEME.ink} />
+      </ToolButton>
     </View>
   );
 
-  const swatches = [
-    <BouncyButton
-      key="eraser"
-      style={[
-        styles.swatch,
-        styles.eraserSwatch,
-        isErasing && styles.swatchActive,
-      ]}
-      onPress={handleToggleEraser}
-      hitSlop={8}
-      accessible
-      accessibilityRole="button"
-      accessibilityState={{ selected: isErasing }}
-      accessibilityLabel={t(currentLanguage, 'a11yEraser')}
-    >
-      <MaterialCommunityIcons name="eraser" size={22} color={THEME.ink} />
-    </BouncyButton>,
-    ...PALETTE.map(({ color, nameKey }) => (
+  const swatch = ({ color, nameKey }) => {
+    const selected = !isErasing && activeColor === color;
+    return (
       <BouncyButton
         key={color}
         style={[
           styles.swatch,
-          { backgroundColor: color },
-          !isErasing && activeColor === color && styles.swatchActive,
+          color !== RAINBOW && { backgroundColor: color },
+          selected && styles.swatchActive,
         ]}
         onPress={() => handleSelectColor(color)}
         hitSlop={8}
         accessible
         accessibilityRole="button"
-        accessibilityState={{ selected: !isErasing && activeColor === color }}
+        accessibilityState={{ selected }}
         accessibilityLabel={t(currentLanguage, 'a11yColorSwatch', {
           color: t(currentLanguage, nameKey),
         })}
-      />
-    )),
-  ];
+      >
+        {color === RAINBOW && (
+          <View style={styles.rainbowSwatch} pointerEvents="none">
+            {RAINBOW_STOPS.map(stripe => (
+              <View
+                key={stripe}
+                style={[styles.rainbowStripe, { backgroundColor: stripe }]}
+              />
+            ))}
+          </View>
+        )}
+        {/* A check, not just a ring, so the chosen color is unmistakable. */}
+        {selected && (
+          <View style={styles.swatchCheck}>
+            <MaterialIcons name="check" size={20} color={THEME.ink} />
+          </View>
+        )}
+      </BouncyButton>
+    );
+  };
 
   const tray = (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      style={[styles.tray, { maxHeight: trayItemSize + 24 }]}
-      contentContainerStyle={styles.trayContent}
-    >
-      {animalList.map(a => (
-        <BouncyButton
-          key={a.id}
-          style={[
-            styles.trayItemWrapper,
-            a.id === animalId && styles.trayItemActive,
-          ]}
-          onPress={() => handleSelectAnimal(a)}
-          accessible
-          accessibilityRole="button"
-          accessibilityLabel={t(currentLanguage, 'a11yColoringAnimal', {
-            animal: currentLanguage === 'en' ? a.name : a.spanish_name,
-          })}
-        >
-          <LottieView
-            ref={r => {
-              lottieRefs.current[a.id] = r;
-            }}
-            autoPlay={false}
-            loop={false}
-            resizeMode="contain"
-            source={a.animation_path}
-            style={[
-              { width: trayItemSize, height: trayItemSize },
-              iconScaleStyle(a),
-            ]}
-          />
-        </BouncyButton>
-      ))}
-    </ScrollView>
+    <AnimalTray
+      animalId={animalId}
+      coloredIds={coloredIds}
+      itemSize={trayItemSize}
+      currentLanguage={currentLanguage}
+      onSelect={handleSelectAnimal}
+    />
   );
 
   return (
@@ -610,24 +837,28 @@ export default function ColoringGame({
             contentContainerStyle={styles.sidePanelContent}
             showsVerticalScrollIndicator={false}
           >
-            {brushRow}
-            <View style={styles.paletteWrap}>{swatches}</View>
+            {toolRow}
+            <View style={styles.paletteWrap}>{COLORS.map(swatch)}</View>
             {tray}
           </ScrollView>
         </View>
       ) : (
         <View style={styles.portrait}>
           {canvas}
-          {brushRow}
-          {/* One scrolling row instead of wrapping into two, so the
-              drawing area keeps that height. */}
+          {toolRow}
+          {/* Two rows that scroll sideways: twice as many colors in view
+              without taking much more height from the drawing. */}
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             style={styles.paletteScroll}
             contentContainerStyle={styles.palette}
           >
-            {swatches}
+            {COLOR_COLUMNS.map(column => (
+              <View key={column[0].color} style={styles.paletteColumn}>
+                {column.map(swatch)}
+              </View>
+            ))}
           </ScrollView>
           {tray}
         </View>
@@ -656,6 +887,9 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     gap: 12,
   },
+  canvasWrap: {
+    flex: 1,
+  },
   canvas: {
     flex: 1,
     backgroundColor: THEME.white,
@@ -666,26 +900,43 @@ const styles = StyleSheet.create({
   },
   reference: {
     position: 'absolute',
-    opacity: 0.18,
+  },
+  artworkHidden: {
+    opacity: 0.12,
+  },
+  undoWrap: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    width: 76,
+  },
+  peekWrap: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    width: 76,
   },
   disabled: {
     opacity: 0.4,
   },
-  brushSizes: {
+  toolRow: {
     flexDirection: 'row',
     justifyContent: 'center',
-    alignItems: 'center',
+    alignItems: 'stretch',
     // The established 16dp floor between adjacent controls.
     gap: 16,
   },
+  toolSlot: {
+    flex: 1,
+    maxWidth: 84,
+  },
   toolButton: {
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    minHeight: MIN_TOUCH_TARGET,
+    minHeight: MIN_TOUCH_TARGET + 8,
     minWidth: MIN_TOUCH_TARGET,
-    paddingHorizontal: 14,
+    paddingHorizontal: 2,
+    paddingVertical: 4,
   },
   toolFill: {
     position: 'absolute',
@@ -694,37 +945,35 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     backgroundColor: THEME.white,
-    borderRadius: RADIUS.pill,
+    borderRadius: RADIUS.sm,
     borderWidth: 2,
-    borderColor: THEME.gold,
+    borderColor: THEME.creamDeep,
   },
-  toolText: {
-    fontSize: 16,
-    color: THEME.ink,
+  toolFillSelected: {
+    backgroundColor: THEME.goldSoft,
+    borderWidth: 4,
+    borderColor: THEME.ink,
   },
-  sizeButton: {
-    width: MIN_TOUCH_TARGET,
-    height: MIN_TOUCH_TARGET,
-    borderRadius: MIN_TOUCH_TARGET / 2,
+  toolIcon: {
+    height: 28,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: 'transparent',
   },
-  sizeButtonActive: {
-    borderColor: THEME.gold,
-    backgroundColor: THEME.white,
+  toolText: {
+    fontSize: 14,
+    color: THEME.ink,
   },
   paletteScroll: {
     flexGrow: 0,
   },
   palette: {
     flexDirection: 'row',
-    alignItems: 'center',
-    // Same 16dp minimum as brushSizes above.
     gap: 16,
     paddingHorizontal: 4,
     paddingVertical: 4,
+  },
+  paletteColumn: {
+    gap: 16,
   },
   paletteWrap: {
     flexDirection: 'row',
@@ -738,15 +987,44 @@ const styles = StyleSheet.create({
     borderRadius: MIN_TOUCH_TARGET / 2,
     borderWidth: 2,
     borderColor: THEME.creamDeep,
-  },
-  eraserSwatch: {
-    backgroundColor: THEME.white,
     alignItems: 'center',
     justifyContent: 'center',
   },
   swatchActive: {
     borderWidth: 4,
     borderColor: THEME.ink,
+  },
+  rainbowSwatch: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderRadius: MIN_TOUCH_TARGET / 2,
+    overflow: 'hidden',
+    flexDirection: 'row',
+  },
+  rainbowStripe: {
+    flex: 1,
+  },
+  swatchCheck: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: THEME.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  coloredMark: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: THEME.gold,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tray: {
     flexGrow: 0,

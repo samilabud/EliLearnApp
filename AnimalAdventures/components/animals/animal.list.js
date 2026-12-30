@@ -26,7 +26,7 @@ export const animalList = [
   {
     id: 'cute-owl',
     name: 'Owl',
-    spanish_name: 'Buho',
+    spanish_name: 'Búho',
     animation_path: require(`${animation_path}cute-owl.json`),
     sound: require(`${sound_path}/Owl-Coo.mp3`),
     voice: require(`${english_folder}/owl.mp3`),
@@ -142,7 +142,7 @@ export const animalList = [
   {
     id: 'dolphin',
     name: 'Dolphin',
-    spanish_name: 'Delfin',
+    spanish_name: 'Delfín',
     animation_path: require(`${animation_path}dolphin.json`),
     sound: require(`${sound_path}/Dolphin-Chirping.mp3`),
     voice: require(`${english_folder}/dolphin.mp3`),

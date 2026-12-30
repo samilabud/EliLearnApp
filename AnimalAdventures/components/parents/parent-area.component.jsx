@@ -46,6 +46,13 @@ const PROMISE_KEYS = [
 // a purchase this app sells or processes itself.
 const PAYPAL_DONATE_URL = 'https://paypal.me/samilabud';
 
+// Where a parent can leave a rating. Only reachable from this gated screen, so
+// a child is never asked. Android only: the iOS listing needs its own App Store
+// id.
+const PLAY_APP_ID = 'com.elilearnapps.animaladventures';
+const PLAY_MARKET_URL = `market://details?id=${PLAY_APP_ID}`;
+const PLAY_WEB_URL = `https://play.google.com/store/apps/details?id=${PLAY_APP_ID}`;
+
 const appVersion =
   Constants?.expoConfig?.version || Constants?.manifest?.version || '';
 
@@ -127,6 +134,13 @@ export default function ParentArea({ visible, currentLanguage, onClose }) {
     Linking.openURL(PAYPAL_DONATE_URL).catch(() => {});
   };
 
+  const handleRate = () => {
+    tapFeedback();
+    Linking.openURL(PLAY_MARKET_URL)
+      .catch(() => Linking.openURL(PLAY_WEB_URL))
+      .catch(() => {});
+  };
+
   const limitLabel = minutes =>
     minutes === 0
       ? t(currentLanguage, 'noLimit')
@@ -198,55 +212,59 @@ export default function ParentArea({ visible, currentLanguage, onClose }) {
               />
             </View>
 
-            <View style={styles.row}>
-              <View style={styles.rowTextGroup}>
+            <View>
+              <View style={styles.row}>
                 <Text style={styles.rowLabel}>
                   {t(currentLanguage, 'slowVoiceLabel')}
                 </Text>
-                <Text style={styles.rowHint}>
-                  {t(currentLanguage, 'slowVoiceHint')}
-                </Text>
+                <Switch
+                  value={slowVoice}
+                  onValueChange={handleSlowVoice}
+                  disabled={!voiceEnabled}
+                  trackColor={{ false: '#C8D6DE', true: '#BD0000' }}
+                  thumbColor="#ffffff"
+                  accessibilityLabel={t(
+                    currentLanguage,
+                    'a11ySlowVoiceToggle',
+                    {
+                      state: slowVoice
+                        ? t(currentLanguage, 'off')
+                        : t(currentLanguage, 'on'),
+                    }
+                  )}
+                />
               </View>
-              <Switch
-                value={slowVoice}
-                onValueChange={handleSlowVoice}
-                disabled={!voiceEnabled}
-                trackColor={{ false: '#C8D6DE', true: '#BD0000' }}
-                thumbColor="#ffffff"
-                accessibilityLabel={t(currentLanguage, 'a11ySlowVoiceToggle', {
-                  state: slowVoice
-                    ? t(currentLanguage, 'off')
-                    : t(currentLanguage, 'on'),
-                })}
-              />
+              <Text style={styles.rowHint}>
+                {t(currentLanguage, 'slowVoiceHint')}
+              </Text>
             </View>
 
             {/* Ambient bubbles - the one purely decorative effect, and the
                 one most worth switching off on an older phone. */}
-            <View style={styles.row}>
-              <View style={styles.rowTextGroup}>
+            <View>
+              <View style={styles.row}>
                 <Text style={styles.rowLabel}>
                   {t(currentLanguage, 'ambientEffectsLabel')}
                 </Text>
-                <Text style={styles.rowHint}>
-                  {t(currentLanguage, 'ambientEffectsHint')}
-                </Text>
+                <Switch
+                  value={ambientEffectsEnabled}
+                  onValueChange={handleAmbientEffects}
+                  trackColor={{ false: '#C8D6DE', true: '#BD0000' }}
+                  thumbColor="#ffffff"
+                  accessibilityLabel={t(
+                    currentLanguage,
+                    'a11yAmbientEffectsToggle',
+                    {
+                      state: ambientEffectsEnabled
+                        ? t(currentLanguage, 'off')
+                        : t(currentLanguage, 'on'),
+                    }
+                  )}
+                />
               </View>
-              <Switch
-                value={ambientEffectsEnabled}
-                onValueChange={handleAmbientEffects}
-                trackColor={{ false: '#C8D6DE', true: '#BD0000' }}
-                thumbColor="#ffffff"
-                accessibilityLabel={t(
-                  currentLanguage,
-                  'a11yAmbientEffectsToggle',
-                  {
-                    state: ambientEffectsEnabled
-                      ? t(currentLanguage, 'off')
-                      : t(currentLanguage, 'on'),
-                  }
-                )}
-              />
+              <Text style={styles.rowHint}>
+                {t(currentLanguage, 'ambientEffectsHint')}
+              </Text>
             </View>
 
             {/* Daily play limit */}
@@ -382,11 +400,27 @@ export default function ParentArea({ visible, currentLanguage, onClose }) {
                 </View>
               ))}
             </View>
+            <Text style={styles.version}>
+              {t(currentLanguage, 'aiVoicesNote')}
+            </Text>
 
             {/* Android only - the iOS build is a paid download instead, so
                 there's nothing to donate towards there. */}
             {Platform.OS === 'android' && (
               <>
+                <BouncyButton
+                  onPress={handleRate}
+                  style={styles.rateButton}
+                  accessible
+                  accessibilityRole="button"
+                  accessibilityLabel={t(currentLanguage, 'a11yRate')}
+                >
+                  <MaterialIcons name="star" size={20} color="#ffffff" />
+                  <Text style={styles.donateButtonText}>
+                    {t(currentLanguage, 'rateLabel')}
+                  </Text>
+                </BouncyButton>
+
                 <Text style={styles.sectionLabel}>
                   {t(currentLanguage, 'supportTitle')}
                 </Text>
@@ -489,12 +523,10 @@ const styles = StyleSheet.create({
     color: '#0A3D62',
     fontWeight: '600',
   },
-  rowTextGroup: {
-    flex: 1,
-    paddingRight: 12,
-  },
+  // Sits under its row at full width. Beside the switch, Android measured the
+  // hint as one line, then wrapped it and cut the second off.
   rowHint: {
-    marginTop: 2,
+    marginTop: -6,
     fontSize: 14,
     color: '#8A9BA6',
   },
@@ -542,7 +574,9 @@ const styles = StyleSheet.create({
   promiseText: {
     fontSize: 18,
     color: '#333333',
-    flexShrink: 1,
+    // A full-width box, not a shrink-to-fit one: Android mis-measures the
+    // latter and drops the last word of the line.
+    flex: 1,
   },
   // PayPal's own brand blue, so this reads as "leaves to PayPal" rather
   // than looking like another in-app control.
@@ -555,6 +589,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     borderRadius: 24,
     backgroundColor: '#0070BA',
+  },
+  rateButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 10,
+    minHeight: MIN_TOUCH_TARGET,
+    paddingHorizontal: 20,
+    borderRadius: 24,
+    backgroundColor: '#BD0000',
   },
   donateButtonText: {
     fontSize: 18,

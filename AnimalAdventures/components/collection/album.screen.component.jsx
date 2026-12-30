@@ -18,6 +18,7 @@ import { gridColumns, useResponsive } from '../../utils/use-responsive';
 import { tapFeedback } from '../../utils/haptics';
 import { computeBadges } from '../../utils/badges';
 import { useBackToMenu } from '../../utils/navigation';
+import { useReduceMotion } from '../../utils/use-reduce-motion';
 import { playClip, releasePlayer, playVoice } from '../../utils/sound';
 import { useGameProgress } from '../../contexts/game-progress.context';
 import { BouncyButton } from '../utility/bouncy-button.component';
@@ -41,6 +42,7 @@ export default function AlbumScreen({
   onBackToMenu,
 }) {
   const { scale } = useResponsive();
+  const reduceMotion = useReduceMotion();
   const { met, metVia, stars, streak } = useGameProgress();
   // Only the leveled games earn stars - 'learn' and 'album' have no level
   // concept, so they're naturally absent from `stars` and skipped here.
@@ -168,8 +170,10 @@ export default function AlbumScreen({
                 })}
               >
                 <LottieView
-                  autoPlay
-                  loop
+                  autoPlay={!reduceMotion}
+                  loop={!reduceMotion}
+                  // Still, on a frame where the icon is fully drawn.
+                  progress={reduceMotion ? 0.5 : undefined}
                   autoSize={false}
                   resizeMode="contain"
                   source={mode.icon}
