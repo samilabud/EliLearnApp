@@ -1,10 +1,10 @@
 DESCRIPCIÓN BREVE (máx. 80 caracteres):
-Aprende nombres y sonidos de animales con 11 juegos bilingües. ¡Sin anuncios!
+Sonidos y nombres de animales para niños. En español e inglés, sin anuncios.
 
 DESCRIPCIÓN COMPLETA (máx. 4000 caracteres):
-Aventuras de Animales es una forma segura y pensada para niños pequeños de aprender sobre los animales - sin anuncios, sin cuentas, sin compras, solo diversión.
+Aventuras de Animales enseña sonidos y nombres de animales a niños pequeños y de preescolar, en español e inglés. Sin anuncios, sin cuentas y sin compras: solo diversión.
 
-Conoce a más de 24 animales a través de 11 juegos diferentes, cada uno enseña algo distinto:
+Conoce a más de 24 animales a través de 13 juegos diferentes, cada uno enseña algo distinto:
 
 - Aprende Sonidos y Nombres - descubre animales y sus sonidos
 - Adivina el Animal - pon a prueba tu conocimiento
@@ -13,6 +13,8 @@ Conoce a más de 24 animales a través de 11 juegos diferentes, cada uno enseña
 - Traza la Letra - dibuja la primera letra de cada animal
 - Entrena tu Memoria - encuentra parejas de animales
 - Encuentra al Animal - escucha el nombre y tócalo
+- ¿Qué falta? - observa y descubre qué animal se fue
+- Banda animal - toca los animales y haz música
 - ¿De Quién es Este Sonido? - escucha y toca el animal correspondiente
 - Crea una Escena - arrastra animales y elementos del paisaje para crear tu propia escena libre, sin una forma correcta o incorrecta
 - Libro para Colorear - colorea tus animales favoritos
